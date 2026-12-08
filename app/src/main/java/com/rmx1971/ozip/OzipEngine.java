@@ -163,11 +163,14 @@ public class OzipEngine {
                      new RandomAccessFile(outputImage, "rw")) {
 
             String versionLine = reader.readLine();
-            String blocksLine = reader.readLine();
+String blocksLine = reader.readLine();
+String stashEntriesLine = reader.readLine();
+String maxStashEntriesLine = reader.readLine();
 
-            if (versionLine == null || blocksLine == null) {
-                throw new Exception("Transfer list tidak valid.");
-            }
+if (versionLine == null || blocksLine == null ||
+        stashEntriesLine == null || maxStashEntriesLine == null) {
+    throw new Exception("Transfer list tidak valid.");
+}
 
             int version = Integer.parseInt(versionLine.trim());
             long totalBlocks = Long.parseLong(blocksLine.trim());
