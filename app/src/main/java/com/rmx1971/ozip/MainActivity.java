@@ -169,11 +169,18 @@ public class MainActivity extends Activity {
 
                 if (resultUri != null) {
                     try {
-                        DocumentsContract.deleteDocument(
-                            getContentResolver(), resultUri
-                        );
-                    } catch (Exception ignored) {}
-                }
+                        Uri parentDocumentUri =
+    DocumentsContract.buildDocumentUriUsingTree(
+        outputUri,
+        DocumentsContract.getTreeDocumentId(outputUri)
+    );
+
+resultUri = DocumentsContract.createDocument(
+    getContentResolver(),
+    parentDocumentUri,
+    "application/zip",
+    "RMX1971_decrypted.zip"
+);
 
                 String error = e.getMessage();
                 if (error == null) error = "Kesalahan tidak diketahui.";
