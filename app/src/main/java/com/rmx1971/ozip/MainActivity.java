@@ -11,7 +11,6 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public class MainActivity extends Activity {
-
     private static final int PICK_OZIP = 10;
     private static final int PICK_OUT = 11;
 
@@ -20,13 +19,11 @@ public class MainActivity extends Activity {
     private ProgressBar progress;
     private Button start;
 
-    private final ExecutorService worker =
-        Executors.newSingleThreadExecutor();
+    private final ExecutorService worker = Executors.newSingleThreadExecutor();
 
     @Override
     public void onCreate(Bundle b) {
         super.onCreate(b);
-
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(1);
         root.setPadding(24, 28, 24, 24);
@@ -51,10 +48,7 @@ public class MainActivity extends Activity {
         start.setOnClickListener(v -> startExtract());
         root.addView(start);
 
-        progress = new ProgressBar(
-            this, null,
-            android.R.attr.progressBarStyleHorizontal
-        );
+        progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         progress.setMax(100);
         root.addView(progress);
 
@@ -63,52 +57,37 @@ public class MainActivity extends Activity {
         root.addView(status);
 
         TextView warning = new TextView(this);
-        warning.setText(
-            "Versi pengembangan: mendukung OZIP mandiri " +
-            "OPPOENCRYPT! untuk pengujian."
-        );
+        warning.setText("Versi pengembangan: mendukung OZIP mandiri OPPOENCRYPT! untuk pengujian.");
         root.addView(warning);
-
         setContentView(root);
     }
 
     private void pick(int request) {
-        Intent i = new Intent(
-            request == PICK_OZIP ?
-            Intent.ACTION_OPEN_DOCUMENT :
-            Intent.ACTION_OPEN_DOCUMENT_TREE
-        );
-
+        Intent i = new Intent(request == PICK_OZIP
+                ? Intent.ACTION_OPEN_DOCUMENT
+                : Intent.ACTION_OPEN_DOCUMENT_TREE);
         if (request == PICK_OZIP) {
             i.addCategory(Intent.CATEGORY_OPENABLE);
             i.setType("*/*");
         }
-
         i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
         i.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
         i.addFlags(Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
-
         startActivityForResult(i, request);
     }
 
     @Override
-    protected void onActivityResult(
-        int request, int result, Intent data
-    ) {
+    protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
-
         if (result != RESULT_OK || data == null) return;
-
         Uri uri = data.getData();
         if (uri == null) return;
 
         try {
             getContentResolver().takePersistableUriPermission(
                 uri,
-                data.getFlags() &
-                (Intent.FLAG_GRANT_READ_URI_PERMISSION |
-                 Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
-            );
+                data.getFlags() & (Intent.FLAG_GRANT_READ_URI_PERMISSION |
+                    Intent.FLAG_GRANT_WRITE_URI_PERMISSION));
         } catch (Exception ignored) {}
 
         if (request == PICK_OZIP) {
@@ -121,11 +100,8 @@ public class MainActivity extends Activity {
     }
 
     private void startExtract() {
-
         if (inputUri == null || outputUri == null) {
-            status.setText(
-                "Pilih file OZIP dan folder keluaran dahulu."
-            );
+            status.setText("Pilih file OZIP dan folder keluaran dahulu.");
             return;
         }
 
@@ -135,58 +111,36 @@ public class MainActivity extends Activity {
 
         worker.execute(() -> {
             Uri resultUri = null;
-
             try {
+                Uri parentDocumentUri = DocumentsContract.buildDocumentUriUsingTree(
+                    outputUri, DocumentsContract.getTreeDocumentId(outputUri));
+
                 resultUri = DocumentsContract.createDocument(
-                    getContentResolver(),
-                    outputUri,
-                    "application/zip",
-                    "RMX1971_decrypted.zip"
-                );
+                    getContentResolver(), parentDocumentUri,
+                    "application/zip", "RMX1971_decrypted.zip");
 
                 if (resultUri == null) {
-                    throw new Exception(
-                        "Tidak bisa membuat file ZIP di folder tujuan."
-                    );
+                    throw new Exception("Tidak bisa membuat file ZIP di folder tujuan.");
                 }
 
                 String message = OzipEngine.decryptToZip(
-                    getContentResolver(),
-                    inputUri,
-                    resultUri
-                );
+                    getContentResolver(), inputUri, resultUri);
 
                 runOnUiThread(() -> {
                     progress.setIndeterminate(false);
                     progress.setProgress(100);
-                    status.setText(
-                        message + "\nHasil: RMX1971_decrypted.zip"
-                    );
+                    status.setText(message + "\nHasil: RMX1971_decrypted.zip");
                     start.setEnabled(true);
                 });
-
             } catch (Exception e) {
-
                 if (resultUri != null) {
                     try {
-                        Uri parentDocumentUri =
-    DocumentsContract.buildDocumentUriUsingTree(
-        outputUri,
-        DocumentsContract.getTreeDocumentId(outputUri)
-    );
-
-resultUri = DocumentsContract.createDocument(
-    getContentResolver(),
-    parentDocumentUri,
-    "application/zip",
-    "RMX1971_decrypted.zip"
-);
-
+                        DocumentsContract.deleteDocument(getContentResolver(), resultUri);
+                    } catch (Exception ignored) {}
+                }
                 String error = e.getMessage();
                 if (error == null) error = "Kesalahan tidak diketahui.";
-
                 final String finalError = error;
-
                 runOnUiThread(() -> {
                     progress.setIndeterminate(false);
                     status.setText("GAGAL: " + finalError);
