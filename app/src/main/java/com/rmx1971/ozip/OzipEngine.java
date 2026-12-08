@@ -1,165 +1,346 @@
-
 package com.rmx1971.ozip;
 
 import android.content.ContentResolver;
+import android.content.Context;
 import android.net.Uri;
+import android.provider.DocumentsContract;
 
-import javax.crypto.Cipher;
-import javax.crypto.spec.SecretKeySpec;
+import org.brotli.dec.BrotliInputStream;
 
+import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.io.OutputStream;
-import java.io.IOException;
+import java.io.RandomAccessFile;
 import java.nio.charset.StandardCharsets;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
 
 public class OzipEngine {
 
-    private static final int HEADER_SIZE = 0x1050;
-    private static final int AES_BLOCK = 16;
-    private static final int PLAIN_CHUNK = 0x4000;
+    private static final int BLOCK_SIZE = 4096;
+    private static final int BUFFER_SIZE = 1024 * 1024;
 
-    // Kunci Realme 5 Pro / RMX1971
-    private static final String KEY =
-        "1C4C1EA3A12531AE491B21BB31613C11";
-
-    private static void skipFully(
-        InputStream in, long count
-    ) throws IOException {
-        while (count > 0) {
-            long n = in.skip(count);
-            if (n <= 0) {
-                if (in.read() == -1)
-                    throw new IOException("Header OZIP tidak lengkap.");
-                n = 1;
-            }
-            count -= n;
-        }
-    }
-
-    private static void readFully(
-        InputStream in, byte[] data, int length
-    ) throws IOException {
-        int offset = 0;
-        while (offset < length) {
-            int n = in.read(data, offset, length - offset);
-            if (n < 0)
-                throw new IOException("Data OZIP terpotong.");
-            offset += n;
-        }
-    }
-
-    private static long readOriginalSize(
-        ContentResolver resolver, Uri input
-    ) throws Exception {
-        try (InputStream in = resolver.openInputStream(input)) {
-            if (in == null) throw new IOException("File tidak bisa dibuka.");
-
-            skipFully(in, 0x10);
-
-            byte[] sizeBytes = new byte[16];
-            readFully(in, sizeBytes, 16);
-
-            String value = new String(
-                sizeBytes, StandardCharsets.US_ASCII
-            ).replace("\0", "").trim();
-
-            long size = Long.parseLong(value);
-
-            if (size <= 0)
-                throw new IOException("Ukuran arsip tidak valid.");
-
-            return size;
-        }
-    }
-
-    public static String decryptToZip(
-        ContentResolver resolver,
-        Uri input,
-        Uri output
+    public static void extractRom(
+            Context context,
+            Uri inputUri,
+            Uri outputTree
     ) throws Exception {
 
-        long remaining = readOriginalSize(resolver, input);
+        File workDir = new File(context.getCacheDir(), "rmx1971_work");
+        deleteRecursive(workDir);
 
-        Cipher cipher = Cipher.getInstance("AES/ECB/NoPadding");
-        SecretKeySpec secret = new SecretKeySpec(
-            hexToBytes(KEY), "AES"
-        );
-        cipher.init(Cipher.DECRYPT_MODE, secret);
-
-        try (InputStream in = resolver.openInputStream(input);
-             OutputStream out = resolver.openOutputStream(output, "w")) {
-
-            if (in == null || out == null)
-                throw new IOException("Tidak bisa membuka file.");
-
-            byte[] magic = new byte[12];
-            readFully(in, magic, 12);
-
-            if (!new String(magic, StandardCharsets.US_ASCII)
-                    .equals("OPPOENCRYPT!")) {
-                throw new IOException(
-                    "Bukan OZIP mandiri. Header OPPOENCRYPT! tidak ditemukan."
-                );
-            }
-
-            skipFully(in, HEADER_SIZE - 12);
-
-            byte[] encrypted = new byte[AES_BLOCK];
-            byte[] plainBuffer = new byte[PLAIN_CHUNK];
-
-            // Periksa blok pertama sebelum menulis hasil.
-            readFully(in, encrypted, AES_BLOCK);
-            byte[] first = cipher.doFinal(encrypted);
-
-            if (first[0] != 'P' || first[1] != 'K') {
-                throw new IOException(
-                    "Kunci AES tidak cocok atau format OZIP berbeda."
-                );
-            }
-
-            int firstCount = (int) Math.min(16, remaining);
-            out.write(first, 0, firstCount);
-            remaining -= firstCount;
-
-            while (remaining > 0) {
-
-                int plainCount = (int) Math.min(
-                    PLAIN_CHUNK, remaining
-                );
-
-                readFully(in, plainBuffer, plainCount);
-                out.write(plainBuffer, 0, plainCount);
-                remaining -= plainCount;
-
-                if (remaining <= 0) break;
-
-                readFully(in, encrypted, AES_BLOCK);
-                byte[] decrypted = cipher.doFinal(encrypted);
-
-                int encryptedCount = (int) Math.min(
-                    AES_BLOCK, remaining
-                );
-
-                out.write(decrypted, 0, encryptedCount);
-                remaining -= encryptedCount;
-            }
-
-            out.flush();
+        if (!workDir.mkdirs()) {
+            throw new Exception("Tidak bisa membuat folder kerja.");
         }
 
-        return "Dekripsi selesai. File ZIP berhasil dibuat.";
-    }
+        Map<String, File> images = new HashMap<>();
 
-    private static byte[] hexToBytes(String hex) {
-        byte[] result = new byte[hex.length() / 2];
+        try {
+            extractZip(context.getContentResolver(), inputUri, workDir, images);
 
-        for (int i = 0; i < result.length; i++) {
-            int index = i * 2;
-            result[i] = (byte) Integer.parseInt(
-                hex.substring(index, index + 2), 16
+            File systemBr = new File(workDir, "system.new.dat.br");
+            File vendorBr = new File(workDir, "vendor.new.dat.br");
+            File systemList = new File(workDir, "system.transfer.list");
+            File vendorList = new File(workDir, "vendor.transfer.list");
+
+            if (!systemBr.exists() || !systemList.exists()) {
+                throw new Exception("File system ROM tidak lengkap.");
+            }
+
+            if (!vendorBr.exists() || !vendorList.exists()) {
+                throw new Exception("File vendor ROM tidak lengkap.");
+            }
+
+            File systemImg = new File(workDir, "system.img");
+            File vendorImg = new File(workDir, "vendor.img");
+
+            convertDatBr(systemBr, systemList, systemImg);
+            convertDatBr(vendorBr, vendorList, vendorImg);
+
+            images.put("system.img", systemImg);
+            images.put("vendor.img", vendorImg);
+
+            copyImagesToFolder(
+                    context.getContentResolver(),
+                    outputTree,
+                    images
             );
+
+        } finally {
+            deleteRecursive(workDir);
+        }
+    }
+
+    private static void extractZip(
+            ContentResolver resolver,
+            Uri inputUri,
+            File workDir,
+            Map<String, File> images
+    ) throws Exception {
+
+        InputStream raw = resolver.openInputStream(inputUri);
+
+        if (raw == null) {
+            throw new Exception("Tidak bisa membuka file ROM.");
         }
 
-        return result;
+        try (ZipInputStream zip = new ZipInputStream(raw)) {
+            ZipEntry entry;
+
+            while ((entry = zip.getNextEntry()) != null) {
+                if (entry.isDirectory()) {
+                    zip.closeEntry();
+                    continue;
+                }
+
+                String name = entry.getName();
+                String base = name.substring(name.lastIndexOf('/') + 1);
+
+                boolean wanted =
+                        base.equals("system.new.dat.br") ||
+                        base.equals("vendor.new.dat.br") ||
+                        base.equals("system.transfer.list") ||
+                        base.equals("vendor.transfer.list") ||
+                        base.endsWith(".img");
+
+                if (!wanted) {
+                    zip.closeEntry();
+                    continue;
+                }
+
+                File destination = new File(workDir, base);
+
+                try (FileOutputStream out =
+                             new FileOutputStream(destination)) {
+
+                    byte[] buffer = new byte[BUFFER_SIZE];
+                    int count;
+
+                    while ((count = zip.read(buffer)) != -1) {
+                        out.write(buffer, 0, count);
+                    }
+                }
+
+                if (base.endsWith(".img")) {
+                    String outputName = base;
+
+                    if (name.startsWith("firmware-update/")) {
+                        if (!base.equals("dtbo.img")
+                                && !base.equals("vbmeta.img")) {
+                            outputName = "firmware_" + base;
+                        }
+                    }
+
+                    images.put(outputName, destination);
+                }
+
+                zip.closeEntry();
+            }
+        }
+    }
+
+    private static void convertDatBr(
+            File compressedFile,
+            File transferList,
+            File outputImage
+    ) throws Exception {
+
+        try (BufferedReader reader = new BufferedReader(
+                new InputStreamReader(
+                        new FileInputStream(transferList),
+                        StandardCharsets.UTF_8
+                ));
+             BrotliInputStream brotli = new BrotliInputStream(
+                     new FileInputStream(compressedFile)
+             );
+             RandomAccessFile output =
+                     new RandomAccessFile(outputImage, "rw")) {
+
+            String versionLine = reader.readLine();
+            String blocksLine = reader.readLine();
+
+            if (versionLine == null || blocksLine == null) {
+                throw new Exception("Transfer list tidak valid.");
+            }
+
+            int version = Integer.parseInt(versionLine.trim());
+            long totalBlocks = Long.parseLong(blocksLine.trim());
+
+            if (version != 4) {
+                throw new Exception(
+                        "Versi transfer list belum didukung: " + version
+                );
+            }
+
+            if (totalBlocks <= 0 ||
+                    totalBlocks > Long.MAX_VALUE / BLOCK_SIZE) {
+                throw new Exception("Ukuran image tidak valid.");
+            }
+
+            long imageSize = totalBlocks * BLOCK_SIZE;
+            output.setLength(imageSize);
+
+            byte[] buffer = new byte[BUFFER_SIZE];
+            String line;
+
+            while ((line = reader.readLine()) != null) {
+                line = line.trim();
+
+                if (line.isEmpty()) {
+                    continue;
+                }
+
+                String[] command = line.split(" ", 2);
+                String operation = command[0];
+
+                if (operation.equals("new")) {
+                    if (command.length < 2) {
+                        throw new Exception("Perintah NEW tidak valid.");
+                    }
+
+                    String[] values = command[1].split(",");
+                    int rangeCount = Integer.parseInt(values[0]);
+
+                    if (rangeCount <= 0 ||
+                            rangeCount % 2 != 0 ||
+                            values.length != rangeCount + 1) {
+                        throw new Exception("Daftar blok NEW tidak valid.");
+                    }
+
+                    for (int i = 1; i < values.length; i += 2) {
+                        long start = Long.parseLong(values[i]);
+                        long end = Long.parseLong(values[i + 1]);
+
+                        if (start < 0 || end < start ||
+                                end > totalBlocks) {
+                            throw new Exception("Rentang blok di luar batas.");
+                        }
+
+                        long remaining = (end - start) * BLOCK_SIZE;
+
+                        output.seek(start * BLOCK_SIZE);
+
+                        while (remaining > 0) {
+                            int wanted = (int) Math.min(
+                                    buffer.length,
+                                    remaining
+                            );
+
+                            int count = brotli.read(
+                                    buffer, 0, wanted
+                            );
+
+                            if (count == -1) {
+                                throw new Exception(
+                                        "Data Brotli terpotong atau rusak."
+                                );
+                            }
+
+                            output.write(buffer, 0, count);
+                            remaining -= count;
+                        }
+                    }
+
+                } else if (operation.equals("zero")
+                        || operation.equals("erase")) {
+                    // Area ini dibiarkan nol karena image baru
+                    // dibuat dengan panjang penuh.
+                } else {
+                    throw new Exception(
+                            "Operasi transfer belum didukung: " + operation
+                    );
+                }
+            }
+
+            int extra = brotli.read(buffer, 0, 1);
+
+            if (extra != -1) {
+                throw new Exception(
+                        "Ukuran data Brotli lebih besar dari transfer list."
+                );
+            }
+        }
+    }
+
+    private static void copyImagesToFolder(
+            ContentResolver resolver,
+            Uri treeUri,
+            Map<String, File> images
+    ) throws Exception {
+
+        String documentId =
+                DocumentsContract.getTreeDocumentId(treeUri);
+
+        Uri parentUri =
+                DocumentsContract.buildDocumentUriUsingTree(
+                        treeUri,
+                        documentId
+                );
+
+        for (Map.Entry<String, File> item : images.entrySet()) {
+            String name = item.getKey();
+            File source = item.getValue();
+
+            if (!source.exists()) {
+                continue;
+            }
+
+            Uri outputUri = DocumentsContract.createDocument(
+                    resolver,
+                    parentUri,
+                    "application/octet-stream",
+                    name
+            );
+
+            if (outputUri == null) {
+                throw new Exception(
+                        "Gagal membuat file keluaran: " + name
+                );
+            }
+
+            try (InputStream in = new FileInputStream(source);
+                 OutputStream out =
+                         resolver.openOutputStream(outputUri, "w")) {
+
+                if (out == null) {
+                    throw new Exception(
+                            "Tidak bisa menulis file: " + name
+                    );
+                }
+
+                byte[] buffer = new byte[BUFFER_SIZE];
+                int count;
+
+                while ((count = in.read(buffer)) != -1) {
+                    out.write(buffer, 0, count);
+                }
+
+                out.flush();
+            }
+        }
+    }
+
+    private static void deleteRecursive(File file) {
+        if (file == null || !file.exists()) {
+            return;
+        }
+
+        if (file.isDirectory()) {
+            File[] children = file.listFiles();
+
+            if (children != null) {
+                for (File child : children) {
+                    deleteRecursive(child);
+                }
+            }
+        }
+
+        file.delete();
     }
 }
