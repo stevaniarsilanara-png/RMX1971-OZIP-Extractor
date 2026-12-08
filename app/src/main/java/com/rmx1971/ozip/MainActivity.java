@@ -5,16 +5,21 @@ import android.app.Activity;
 import android.os.Bundle;
 import android.content.Intent;
 import android.net.Uri;
+import android.provider.DocumentsContract;
 import android.widget.*;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public class MainActivity extends Activity {
+
     private static final int PICK_OZIP = 10;
     private static final int PICK_OUT = 11;
+
     private Uri inputUri, outputUri;
     private TextView status;
     private ProgressBar progress;
+    private Button start;
+
     private final ExecutorService worker =
         Executors.newSingleThreadExecutor();
 
@@ -41,13 +46,15 @@ public class MainActivity extends Activity {
         folder.setOnClickListener(v -> pick(PICK_OUT));
         root.addView(folder);
 
-        Button start = new Button(this);
-        start.setText("3. Mulai ekstrak");
+        start = new Button(this);
+        start.setText("3. Mulai Dekripsi OZIP");
         start.setOnClickListener(v -> startExtract());
         root.addView(start);
 
-        progress = new ProgressBar(this, null,
-            android.R.attr.progressBarStyleHorizontal);
+        progress = new ProgressBar(
+            this, null,
+            android.R.attr.progressBarStyleHorizontal
+        );
         progress.setMax(100);
         root.addView(progress);
 
@@ -56,7 +63,10 @@ public class MainActivity extends Activity {
         root.addView(status);
 
         TextView warning = new TextView(this);
-        warning.setText("Versi Alpha. Belum mendukung konversi DAT.BR ke IMG.");
+        warning.setText(
+            "Versi pengembangan: mendukung OZIP mandiri " +
+            "OPPOENCRYPT! untuk pengujian."
+        );
         root.addView(warning);
 
         setContentView(root);
@@ -68,41 +78,114 @@ public class MainActivity extends Activity {
             Intent.ACTION_OPEN_DOCUMENT :
             Intent.ACTION_OPEN_DOCUMENT_TREE
         );
+
         if (request == PICK_OZIP) {
             i.addCategory(Intent.CATEGORY_OPENABLE);
             i.setType("*/*");
         }
+
+        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        i.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+        i.addFlags(Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+
         startActivityForResult(i, request);
     }
 
     @Override
-    protected void onActivityResult(int r, int c, Intent d) {
-        super.onActivityResult(r, c, d);
-        if (c != RESULT_OK || d == null) return;
+    protected void onActivityResult(
+        int request, int result, Intent data
+    ) {
+        super.onActivityResult(request, result, data);
 
-        if (r == PICK_OZIP) {
-            inputUri = d.getData();
-            status.setText("File OZIP dipilih.");
-        } else if (r == PICK_OUT) {
-            outputUri = d.getData();
+        if (result != RESULT_OK || data == null) return;
+
+        Uri uri = data.getData();
+        if (uri == null) return;
+
+        try {
             getContentResolver().takePersistableUriPermission(
-                outputUri,
-                Intent.FLAG_GRANT_READ_URI_PERMISSION |
-                Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                uri,
+                data.getFlags() &
+                (Intent.FLAG_GRANT_READ_URI_PERMISSION |
+                 Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
             );
-            status.setText("Folder keluaran dipilih.");
+        } catch (Exception ignored) {}
+
+        if (request == PICK_OZIP) {
+            inputUri = uri;
+            status.setText("File OZIP sudah dipilih.");
+        } else if (request == PICK_OUT) {
+            outputUri = uri;
+            status.setText("Folder keluaran sudah dipilih.");
         }
     }
 
     private void startExtract() {
+
         if (inputUri == null || outputUri == null) {
-            status.setText("Pilih file OZIP dan folder keluaran.");
+            status.setText(
+                "Pilih file OZIP dan folder keluaran dahulu."
+            );
             return;
         }
-        status.setText("Menyiapkan ekstraksi...");
+
+        start.setEnabled(false);
+        progress.setIndeterminate(true);
+        status.setText("Memulai dekripsi OZIP...");
+
         worker.execute(() -> {
-            runOnUiThread(() ->
-                status.setText("Mesin ekstraksi akan dijalankan."));
+            Uri resultUri = null;
+
+            try {
+                resultUri = DocumentsContract.createDocument(
+                    getContentResolver(),
+                    outputUri,
+                    "application/zip",
+                    "RMX1971_decrypted.zip"
+                );
+
+                if (resultUri == null) {
+                    throw new Exception(
+                        "Tidak bisa membuat file ZIP di folder tujuan."
+                    );
+                }
+
+                String message = OzipEngine.decryptToZip(
+                    getContentResolver(),
+                    inputUri,
+                    resultUri
+                );
+
+                runOnUiThread(() -> {
+                    progress.setIndeterminate(false);
+                    progress.setProgress(100);
+                    status.setText(
+                        message + "\nHasil: RMX1971_decrypted.zip"
+                    );
+                    start.setEnabled(true);
+                });
+
+            } catch (Exception e) {
+
+                if (resultUri != null) {
+                    try {
+                        DocumentsContract.deleteDocument(
+                            getContentResolver(), resultUri
+                        );
+                    } catch (Exception ignored) {}
+                }
+
+                String error = e.getMessage();
+                if (error == null) error = "Kesalahan tidak diketahui.";
+
+                final String finalError = error;
+
+                runOnUiThread(() -> {
+                    progress.setIndeterminate(false);
+                    status.setText("GAGAL: " + finalError);
+                    start.setEnabled(true);
+                });
+            }
         });
     }
 
