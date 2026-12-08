@@ -1,158 +1,259 @@
-
 package com.rmx1971.ozip;
 
 import android.app.Activity;
-import android.os.Bundle;
 import android.content.Intent;
 import android.net.Uri;
-import android.provider.DocumentsContract;
-import android.widget.*;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import android.os.Bundle;
+import android.view.Gravity;
+import android.view.View;
+import android.widget.Button;
+import android.widget.LinearLayout;
+import android.widget.ProgressBar;
+import android.widget.ScrollView;
+import android.widget.TextView;
 
 public class MainActivity extends Activity {
-    private static final int PICK_OZIP = 10;
-    private static final int PICK_OUT = 11;
 
-    private Uri inputUri, outputUri;
+    private static final int PICK_ROM = 100;
+    private static final int PICK_FOLDER = 101;
+
+    private Uri romUri;
+    private Uri folderUri;
+
     private TextView status;
+    private TextView romText;
+    private TextView folderText;
+    private Button startButton;
     private ProgressBar progress;
-    private Button start;
-
-    private final ExecutorService worker = Executors.newSingleThreadExecutor();
 
     @Override
-    public void onCreate(Bundle b) {
-        super.onCreate(b);
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(1);
-        root.setPadding(24, 28, 24, 24);
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+
+        createInterface();
+    }
+
+    private void createInterface() {
+
+        ScrollView scroll = new ScrollView(this);
+
+        LinearLayout layout = new LinearLayout(this);
+        layout.setOrientation(LinearLayout.VERTICAL);
+        layout.setPadding(32, 40, 32, 40);
+        layout.setGravity(Gravity.CENTER_HORIZONTAL);
+
+        scroll.addView(layout);
 
         TextView title = new TextView(this);
         title.setText("RMX1971 OZIP Extractor");
-        title.setTextSize(22);
-        root.addView(title);
+        title.setTextSize(24);
+        title.setGravity(Gravity.CENTER);
+        title.setPadding(0, 10, 0, 25);
+        layout.addView(title);
 
-        Button choose = new Button(this);
-        choose.setText("1. Pilih file OZIP");
-        choose.setOnClickListener(v -> pick(PICK_OZIP));
-        root.addView(choose);
+        TextView subtitle = new TextView(this);
+        subtitle.setText(
+                "Ekstraktor ROM Realme 5 Pro\n" +
+                "Model RMX1971EX"
+        );
+        subtitle.setTextSize(16);
+        subtitle.setGravity(Gravity.CENTER);
+        subtitle.setPadding(0, 0, 0, 30);
+        layout.addView(subtitle);
 
-        Button folder = new Button(this);
-        folder.setText("2. Pilih folder keluaran");
-        folder.setOnClickListener(v -> pick(PICK_OUT));
-        root.addView(folder);
+        Button selectRom = new Button(this);
+        selectRom.setText("1. PILIH FILE ROM OZIP");
+        layout.addView(selectRom);
 
-        start = new Button(this);
-        start.setText("3. Mulai Dekripsi OZIP");
-        start.setOnClickListener(v -> startExtract());
-        root.addView(start);
+        romText = new TextView(this);
+        romText.setText("ROM: Belum dipilih");
+        romText.setPadding(0, 12, 0, 24);
+        layout.addView(romText);
 
-        progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
-        progress.setMax(100);
-        root.addView(progress);
+        selectRom.setOnClickListener(v -> chooseRom());
+
+        Button selectFolder = new Button(this);
+        selectFolder.setText("2. PILIH FOLDER HASIL");
+        layout.addView(selectFolder);
+
+        folderText = new TextView(this);
+        folderText.setText("Folder: Belum dipilih");
+        folderText.setPadding(0, 12, 0, 24);
+        layout.addView(folderText);
+
+        selectFolder.setOnClickListener(v -> chooseFolder());
+
+        startButton = new Button(this);
+        startButton.setText("3. MULAI EKSTRAKSI");
+        layout.addView(startButton);
+
+        startButton.setOnClickListener(v -> startExtraction());
+
+        progress = new ProgressBar(this);
+        progress.setIndeterminate(true);
+        progress.setVisibility(View.GONE);
+
+        LinearLayout.LayoutParams progressParams =
+                new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                );
+
+        progressParams.setMargins(0, 25, 0, 15);
+        layout.addView(progress, progressParams);
 
         status = new TextView(this);
-        status.setText("Pilih file OZIP terlebih dahulu.");
-        root.addView(status);
+        status.setText("Status: Siap");
+        status.setTextSize(15);
+        status.setPadding(0, 20, 0, 10);
+        layout.addView(status);
 
-        TextView warning = new TextView(this);
-        warning.setText("Versi pengembangan: mendukung OZIP mandiri OPPOENCRYPT! untuk pengujian.");
-        root.addView(warning);
-        setContentView(root);
+        TextView note = new TextView(this);
+        note.setText(
+                "\nFile keluaran yang didukung:\n" +
+                "• boot.img\n" +
+                "• dtbo.img\n" +
+                "• vbmeta.img\n" +
+                "• system.img\n" +
+                "• vendor.img\n\n" +
+                "Pastikan ruang penyimpanan mencukupi."
+        );
+        note.setTextSize(14);
+        layout.addView(note);
+
+        setContentView(scroll);
     }
 
-    private void pick(int request) {
-        Intent i = new Intent(request == PICK_OZIP
-                ? Intent.ACTION_OPEN_DOCUMENT
-                : Intent.ACTION_OPEN_DOCUMENT_TREE);
-        if (request == PICK_OZIP) {
-            i.addCategory(Intent.CATEGORY_OPENABLE);
-            i.setType("*/*");
-        }
-        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-        i.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
-        i.addFlags(Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
-        startActivityForResult(i, request);
+    private void chooseRom() {
+
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.setType("*/*");
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+
+        startActivityForResult(intent, PICK_ROM);
+    }
+
+    private void chooseFolder() {
+
+        Intent intent = new Intent(
+                Intent.ACTION_OPEN_DOCUMENT_TREE
+        );
+
+        startActivityForResult(intent, PICK_FOLDER);
     }
 
     @Override
-    protected void onActivityResult(int request, int result, Intent data) {
-        super.onActivityResult(request, result, data);
-        if (result != RESULT_OK || data == null) return;
-        Uri uri = data.getData();
-        if (uri == null) return;
+    protected void onActivityResult(
+            int requestCode,
+            int resultCode,
+            Intent data
+    ) {
+        super.onActivityResult(requestCode, resultCode, data);
 
-        try {
-            getContentResolver().takePersistableUriPermission(
-                uri,
-                data.getFlags() & (Intent.FLAG_GRANT_READ_URI_PERMISSION |
-                    Intent.FLAG_GRANT_WRITE_URI_PERMISSION));
-        } catch (Exception ignored) {}
-
-        if (request == PICK_OZIP) {
-            inputUri = uri;
-            status.setText("File OZIP sudah dipilih.");
-        } else if (request == PICK_OUT) {
-            outputUri = uri;
-            status.setText("Folder keluaran sudah dipilih.");
-        }
-    }
-
-    private void startExtract() {
-        if (inputUri == null || outputUri == null) {
-            status.setText("Pilih file OZIP dan folder keluaran dahulu.");
+        if (resultCode != RESULT_OK || data == null) {
             return;
         }
 
-        start.setEnabled(false);
-        progress.setIndeterminate(true);
-        status.setText("Memulai dekripsi OZIP...");
+        Uri selectedUri = data.getData();
 
-        worker.execute(() -> {
-            Uri resultUri = null;
+        if (selectedUri == null) {
+            return;
+        }
+
+        if (requestCode == PICK_ROM) {
+
+            romUri = selectedUri;
+
             try {
-                Uri parentDocumentUri = DocumentsContract.buildDocumentUriUsingTree(
-                    outputUri, DocumentsContract.getTreeDocumentId(outputUri));
-
-                resultUri = DocumentsContract.createDocument(
-                    getContentResolver(), parentDocumentUri,
-                    "application/zip", "RMX1971_decrypted.zip");
-
-                if (resultUri == null) {
-                    throw new Exception("Tidak bisa membuat file ZIP di folder tujuan.");
-                }
-
-                String message = OzipEngine.decryptToZip(
-                    getContentResolver(), inputUri, resultUri);
-
-                runOnUiThread(() -> {
-                    progress.setIndeterminate(false);
-                    progress.setProgress(100);
-                    status.setText(message + "\nHasil: RMX1971_decrypted.zip");
-                    start.setEnabled(true);
-                });
-            } catch (Exception e) {
-                if (resultUri != null) {
-                    try {
-                        DocumentsContract.deleteDocument(getContentResolver(), resultUri);
-                    } catch (Exception ignored) {}
-                }
-                String error = e.getMessage();
-                if (error == null) error = "Kesalahan tidak diketahui.";
-                final String finalError = error;
-                runOnUiThread(() -> {
-                    progress.setIndeterminate(false);
-                    status.setText("GAGAL: " + finalError);
-                    start.setEnabled(true);
-                });
+                getContentResolver().takePersistableUriPermission(
+                        romUri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION
+                );
+            } catch (Exception ignored) {
             }
-        });
+
+            romText.setText(
+                    "ROM dipilih:\n" + romUri.getLastPathSegment()
+            );
+
+            status.setText("Status: ROM siap diproses");
+
+        } else if (requestCode == PICK_FOLDER) {
+
+            folderUri = selectedUri;
+
+            try {
+                getContentResolver().takePersistableUriPermission(
+                        folderUri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION |
+                        Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                );
+            } catch (Exception ignored) {
+            }
+
+            folderText.setText(
+                    "Folder dipilih:\n" + folderUri
+            );
+
+            status.setText("Status: Folder keluaran siap");
+        }
     }
 
-    @Override
-    protected void onDestroy() {
-        super.onDestroy();
-        worker.shutdown();
+    private void startExtraction() {
+
+        if (romUri == null) {
+            status.setText("Pilih file ROM OZIP terlebih dahulu.");
+            return;
+        }
+
+        if (folderUri == null) {
+            status.setText("Pilih folder hasil terlebih dahulu.");
+            return;
+        }
+
+        startButton.setEnabled(false);
+        progress.setVisibility(View.VISIBLE);
+        status.setText(
+                "Status: Memulai ekstraksi ROM...\n" +
+                "Jangan tutup aplikasi."
+        );
+
+        new Thread(() -> {
+
+            try {
+
+                OzipEngine.extractRom(
+                        MainActivity.this,
+                        romUri,
+                        folderUri
+                );
+
+                runOnUiThread(() -> {
+                    status.setText(
+                            "SELESAI!\n\n" +
+                            "Proses ekstraksi berhasil.\n" +
+                            "Periksa folder hasil."
+                    );
+
+                    progress.setVisibility(View.GONE);
+                    startButton.setEnabled(true);
+                });
+
+            } catch (Exception e) {
+
+                String error = e.getMessage();
+
+                runOnUiThread(() -> {
+                    status.setText(
+                            "EKSTRAKSI GAGAL:\n" +
+                            (error == null ? "Kesalahan tidak diketahui" : error)
+                    );
+
+                    progress.setVisibility(View.GONE);
+                    startButton.setEnabled(true);
+                });
+            }
+
+        }).start();
     }
 }
